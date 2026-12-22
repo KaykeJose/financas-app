@@ -1273,12 +1273,19 @@
     return state.billPayments.find(p=>p.billId===billId && p.month===ym);
   }
 
+  // Conta parcelada = tem installmentsLeft (número). Conta fixa = campo ausente/null.
+  function isParcelada(bill){ return bill && bill.installmentsLeft !== undefined && bill.installmentsLeft !== null; }
+  function isQuitada(bill){ return isParcelada(bill) && Number(bill.installmentsLeft) <= 0; }
+
   function markBillPaid(bill, ym){
     const amount = Number(bill.amount)||0;
     const date = todayISO();
     const expenseId = uid();
     state.expenseEntries.push({id:expenseId, category:'ccontas', payment:'Dinheiro livre', amount, note:bill.name, date});
-    state.billPayments.push({id:uid(), billId:bill.id, month:ym, paid:true, paidDate:date, amount, expenseId});
+    state.billPayments.push({id:uid(), billId:bill.id, month:ym, paid:true, paidDate:date, amount, expenseId, countedInstallment: isParcelada(bill)});
+    if(isParcelada(bill)){
+      bill.installmentsLeft = Math.max(0, Number(bill.installmentsLeft) - 1);
+    }
     scheduleSave();
   }
 
@@ -1287,6 +1294,26 @@
     if(!rec) return;
     state.expenseEntries = state.expenseEntries.filter(e=>e.id!==rec.expenseId);
     state.billPayments = state.billPayments.filter(p=>p.id!==rec.id);
+    if(rec.countedInstallment && isParcelada(bill)){
+      bill.installmentsLeft = Number(bill.installmentsLeft) + 1;
+    }
+    scheduleSave();
+  }
+
+  function editInstallments(bill){
+    const atual = isParcelada(bill) ? bill.installmentsLeft : '';
+    const novo = prompt('Quantas parcelas ainda faltam? (deixe vazio para conta fixa, sem fim)', atual);
+    if(novo===null) return;
+    const txt = String(novo).trim();
+    if(txt===''){
+      delete bill.installmentsLeft;
+      delete bill.totalInstallments;
+    } else {
+      const val = Math.floor(Number(txt));
+      if(isNaN(val) || val<0){ showToast('Número inválido.'); return; }
+      bill.installmentsLeft = val;
+      if(!bill.totalInstallments || bill.totalInstallments < val) bill.totalInstallments = val;
+    }
     scheduleSave();
   }
 
@@ -1306,15 +1333,26 @@
   function renderContas(main){
     const ym = todayISO().slice(0,7);
     const todayDay = new Date().getDate();
-    const totalEsperado = state.recurringBills.reduce((s,b)=>s+Number(b.amount||0),0);
+    // Contas quitadas saem do total esperado do mês
+    const totalEsperado = state.recurringBills
+      .filter(b=>!isQuitada(b))
+      .reduce((s,b)=>s+Number(b.amount||0),0);
+    // Dívida restante = valor da parcela x parcelas que faltam (só contas parceladas)
+    const totalDivida = state.recurringBills
+      .filter(b=>isParcelada(b))
+      .reduce((s,b)=>s+(Number(b.amount||0) * Number(b.installmentsLeft||0)), 0);
     let totalPagoMes = 0;
 
     const rows = state.recurringBills.map(b=>{
       const rec = billStatusForMonth(b.id, ym);
       if(rec) totalPagoMes += Number(rec.amount||0);
-      const venceuNaoPago = !rec && todayDay > b.dueDay;
+      const quitada = isQuitada(b);
+      const venceuNaoPago = !rec && !quitada && todayDay > b.dueDay;
       let statusHtml;
-      if(rec){
+      if(quitada){
+        statusHtml = `<span class="tag">✓ Quitada</span>
+          <button class="icon-btn" style="color:var(--muted)" data-edit-parc="${b.id}" title="Ajustar parcelas">✎</button>`;
+      } else if(rec){
         statusHtml = `<span class="tag">Pago ${fmt(rec.amount)} em ${rec.paidDate.slice(8,10)}/${rec.paidDate.slice(5,7)}</span>
           <button class="icon-btn" style="color:var(--muted)" data-edit-paid="${b.id}" title="Ajustar valor">✎</button>
           <button class="icon-btn" data-undo="${b.id}" title="Desfazer">↺</button>`;
@@ -1325,10 +1363,32 @@
         statusHtml = `<span class="tag warn">Pendente · vence dia ${b.dueDay}</span>
           <button class="btn small" data-pay="${b.id}">Marcar como pago</button>`;
       }
-      return `<div class="list-item" data-bill="${b.id}">
+
+      let parcelaHtml = '';
+      if(isParcelada(b)){
+        const falta = Number(b.installmentsLeft)||0;
+        const total = Number(b.totalInstallments)||falta;
+        const pagas = Math.max(0, total - falta);
+        const pct = total>0 ? Math.min(1, pagas/total) : 1;
+        parcelaHtml = `
+          <div class="meta" style="margin-top:4px;">
+            ${quitada
+              ? `Todas as ${total} parcelas pagas`
+              : `${falta} ${falta===1?'parcela restante':'parcelas restantes'} de ${total} · faltam ${fmt(Number(b.amount||0)*falta)}`}
+            <button class="icon-btn" style="color:var(--muted);font-size:12px;" data-edit-parc="${b.id}" title="Ajustar parcelas">✎</button>
+          </div>
+          <div class="progress-outer" style="max-width:180px;"><div class="progress-inner" style="width:${(pct*100).toFixed(0)}%"></div></div>`;
+      } else {
+        parcelaHtml = `<div class="meta" style="margin-top:4px;">Conta fixa
+          <button class="icon-btn" style="color:var(--muted);font-size:12px;" data-edit-parc="${b.id}" title="Transformar em parcelada">✎</button>
+        </div>`;
+      }
+
+      return `<div class="list-item" data-bill="${b.id}" ${quitada?'style="opacity:.6;"':''}>
         <div>
           <div><b>${b.name}</b> <button class="icon-btn" data-del-bill="${b.id}" style="font-size:12px;" title="Excluir conta">✕</button></div>
           <div class="meta">${fmt(b.amount)} esperado</div>
+          ${parcelaHtml}
         </div>
         <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
           ${statusHtml}
@@ -1340,9 +1400,10 @@
       <h1 class="page-title">Contas mensais</h1>
       <div class="subtitle">Suas contas fixas — água, luz, internet, aluguel...</div>
 
-      <div class="grid cols-2">
+      <div class="grid cols-3">
         <div class="card"><h3>Total esperado/mês</h3><div class="money sm">${fmt(totalEsperado)}</div></div>
         <div class="card"><h3>Já pago este mês</h3><div class="money sm pos">${fmt(totalPagoMes)}</div></div>
+        <div class="card"><h3>Dívida restante</h3><div class="money sm ${totalDivida>0?'neg':''}">${fmt(totalDivida)}</div></div>
       </div>
 
       <div class="card" style="margin-top:14px;">
@@ -1353,6 +1414,9 @@
         <input type="number" id="billAmount" step="0.01" placeholder="0,00" />
         <label class="field">Dia do vencimento</label>
         <input type="number" id="billDueDay" min="1" max="31" placeholder="ex: 10" />
+        <label class="field">Parcelas restantes (opcional)</label>
+        <input type="number" id="billInstallments" min="0" placeholder="deixe vazio se for conta fixa, sem fim" />
+        <div class="hint">Preencha só se for dívida/parcelamento. O contador baixa 1 cada vez que você marcar como pago.</div>
         <button class="btn block" style="margin-top:16px;" id="btnAddBill">+ Adicionar conta</button>
       </div>
 
@@ -1379,6 +1443,11 @@
       editPaidAmount(bill, ym);
       renderContas(main);
     }));
+    main.querySelectorAll('[data-edit-parc]').forEach(btn=>btn.addEventListener('click', ()=>{
+      const bill = state.recurringBills.find(b=>b.id===btn.dataset.editParc);
+      editInstallments(bill);
+      renderContas(main);
+    }));
     main.querySelectorAll('[data-del-bill]').forEach(btn=>btn.addEventListener('click', ()=>{
       if(confirm('Remover essa conta? Pagamentos já registrados continuam no histórico de gastos.')){
         state.recurringBills = state.recurringBills.filter(b=>b.id!==btn.dataset.delBill);
@@ -1391,10 +1460,18 @@
       const name = document.getElementById('billName').value.trim();
       const amount = Number(document.getElementById('billAmount').value);
       const dueDay = Number(document.getElementById('billDueDay').value);
+      const parcTxt = document.getElementById('billInstallments').value.trim();
       if(!name){ showToast('Dê um nome pra conta.'); return; }
       if(!amount || amount<=0){ showToast('Informe um valor válido.'); return; }
       if(!dueDay || dueDay<1 || dueDay>31){ showToast('Dia de vencimento inválido.'); return; }
-      state.recurringBills.push({id:uid(), name, amount, dueDay});
+      const nova = {id:uid(), name, amount, dueDay};
+      if(parcTxt!==''){
+        const parc = Math.floor(Number(parcTxt));
+        if(isNaN(parc) || parc<0){ showToast('Número de parcelas inválido.'); return; }
+        nova.installmentsLeft = parc;
+        nova.totalInstallments = parc;
+      }
+      state.recurringBills.push(nova);
       scheduleSave();
       showToast('Conta adicionada.');
       renderContas(main);
