@@ -90,6 +90,7 @@
   .rowwrap .bar{margin-top:6px;} .row .tx .v{color:var(--ink);font-size:15px;}
   .grip{width:28px;height:44px;display:grid;place-items:center;color:var(--muted);touch-action:none;cursor:grab;flex:none;}
   .grip svg{width:18px;height:18px;}
+  .bank-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);} .bank-foot span{display:block;}
   div.tx{padding:16px 0;display:grid;gap:10px;} div.tx:first-child{padding-top:0;} div.tx+div.tx{border-top:1px solid var(--line);} .tx-top{display:flex;justify-content:space-between;gap:14px;} .tx-n{flex:1;min-width:0;} .tx-n b,.tx-n>span{display:block;overflow-wrap:anywhere;} .tx .in{margin:0;} .tx-n .in{margin-bottom:6px;}
   .day{font-size:13px;font-weight:600;color:var(--muted);padding:18px 0 4px;} .day:first-child{padding-top:0;}
   .empty{color:var(--muted);padding:14px 0;}
@@ -220,7 +221,8 @@
       state = normalize(data || {});
       loaded = true;
       if(!data) scheduleSave();
-      render(); loadBank();
+      await Promise.race([loadBank(), new Promise(r=>setTimeout(r,2500))]); // evita piscar o saldo antigo
+      render();
     }catch(e){
       // Nunca segue com dados vazios: isso poderia gravar por cima do histórico.
       console.error('Erro ao carregar dados', e);
@@ -320,7 +322,7 @@
     const gastoTotal = state.expenseEntries.reduce((s,e)=>s+Number(e.amount||0),0);
     const livreAuto = livreIn - gastoTotal;
     const adjust = state.livreAdjust||0;
-    const livre = livreAuto + adjust;
+    const livre = bank.accounts.length ? round2(bankTotal() + (state.outside||0)) : livreAuto + adjust; // com banco conectado, vale o saldo da conta
     return {meta, reserva, livre, livreAuto, isManualLivre: adjust!==0, total: meta+reserva+livre};
   }
 
@@ -621,8 +623,8 @@
         <div class="flow"><div><span class="muted small">Entradas em ${mes(ym)}</span><b class="num pos">${fmt(ent)}</b>${sal&&ent>sal?`<span class="muted small num">Freelas ${fmt(ent-sal)}</span>`:''}</div>
           <div><span class="muted small">Saídas em ${mes(ym)}</span><b class="num neg">${fmt(sai)}</b></div></div>
         ${guardado>0?`<p class="muted small" style="margin-top:14px">Guardado em metas e reserva: <b class="num">${fmt(guardado)}</b></p>`:''}
+        ${bankFoot()}
       </section>
-      ${bankCard()}
       ${nBills?`<section class="card"><div class="card-head"><h2>Contas de ${mes(ym)}</h2><button class="link" data-go="contas">Ver contas</button></div>
         ${pend.length?`<p class="big num">${fmt(falta)}</p><p class="muted small">ainda para pagar</p>`:`<p class="big">Tudo pago</p><p class="muted small num">${cap(mes(shiftMonth(ym,1)))} vai precisar de ${fmt(prox)}</p>`}
         <div class="bar" style="margin-top:14px"><i style="width:${nBills?pagas.length/nBills*100:0}%"></i></div>
@@ -667,14 +669,16 @@
     showToast(ok ? 'Bancos atualizados.' : 'Não consegui falar com os bancos agora. Tente mais tarde.');
   }
   const toReview = ()=>bank.tx.filter(t=>!t.own_transfer||notOwn[t.id]);
-  function bankCard(){
-    if(!bank.accounts.length) return '';
+  function bankParts(){
     const by = {}; bank.accounts.forEach(a=>by[a.bank]=(by[a.bank]||0)+Number(a.balance));
+    return [...Object.entries(by), ...(state.outside?[['Fora dos bancos',state.outside]]:[])];
+  }
+  function bankFoot(){
+    if(!bank.accounts.length) return '';
     const when = bank.accounts.map(a=>a.bank_updated_at).filter(Boolean).sort()[0], d = when&&new Date(when), n = toReview().length;
-    return `<section class="card"><div class="card-head"><h2>Nos bancos</h2><button class="link" id="sync" ${bank.busy?'disabled':''}>${bank.busy?'Buscando…':'Buscar agora'}</button></div>
-      <p class="big num">${fmt(bankTotal())}</p><p class="muted small num">${Object.entries(by).map(([b,v])=>esc(b)+' '+fmt(v)).join(' · ')}</p>
-      ${d?`<p class="muted small">Atualizado ${dia(localISO(d)).toLowerCase()} às ${d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</p>`:''}
-      ${n?`<button class="btn wide" data-go="conferir" style="margin-top:14px">Conferir ${n} ${n>1?'lançamentos':'lançamento'}</button>`:''}</section>`;
+    return `<div class="bank-foot"><div class="muted small num">${bankParts().map(([b,v])=>`<span>${esc(b)} ${fmt(v)}</span>`).join('')}${d?`<span>Atualizado ${dia(localISO(d)).toLowerCase()} às ${d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span>`:''}</div>
+      <button class="link" id="sync" ${bank.busy?'disabled':''}>${bank.busy?'Buscando…':'Buscar agora'}</button></div>
+      ${n?`<button class="btn wide" data-go="conferir" style="margin-top:14px">Conferir ${n} ${n>1?'lançamentos':'lançamento'}</button>`:''}`;
   }
   function bindBank(){ if($('sync')) $('sync').onclick = syncBank; }
   function suggest(t){
@@ -962,12 +966,15 @@
     draw();
   }
   function saldoSheet(){
+    if(bank.accounts.length) return sheet('Seu saldo', `<p class="muted">O saldo vem direto da sua conta e se atualiza sozinho.</p><div>${bankParts().filter(p=>p[0]!=='Fora dos bancos').map(([b,v])=>`<div class="row"><span class="tx"><b>${esc(b)}</b></span><span class="val num">${fmt(v)}</span></div>`).join('')}</div>${field('so','Dinheiro fora desses bancos (R$)',numIn(state.outside),'inputmode="decimal" placeholder="Caixa, dinheiro vivo…"')}`, ()=>{
+      const v = $('so').value.trim()==='' ? 0 : parseMoney($('so').value); if(!(v>=0)){ showToast('Digite um valor válido.'); return false; }
+      state.outside = v; showToast('Saldo atualizado.');
+    });
     const t = computeTotals();
-    sheet('Ajustar saldo', `<p class="muted">Confira quanto você tem de verdade e corrija aqui. Os próximos lançamentos continuam somando e descontando normalmente.</p>${field('sv','Saldo real (R$)',round2(t.livre).toFixed(2).replace('.',','),'data-focus inputmode="text"')}${bank.accounts.length?`<button type="button" class="chip" id="useBank" style="align-self:center">Usar o saldo dos bancos, ${fmt(bankTotal())}</button>`:''}`, ()=>{
+    sheet('Ajustar saldo', `<p class="muted">Confira quanto você tem de verdade e corrija aqui. Os próximos lançamentos continuam somando e descontando normalmente.</p>${field('sv','Saldo real (R$)',round2(t.livre).toFixed(2).replace('.',','),'data-focus inputmode="text"')}`, ()=>{
       const v = parseMoney($('sv').value); if(isNaN(v)){ showToast('Digite um valor válido.'); return false; }
       state.livreAdjust = round2(v - t.livreAuto); showToast('Saldo ajustado.');
     });
-    if($('useBank')) $('useBank').onclick = ()=>{ $('sv').value = round2(bankTotal()).toFixed(2).replace('.',','); };
   }
   function billSheet(b){
     const rec = b && payOf(b, monthKey(todayISO()));
