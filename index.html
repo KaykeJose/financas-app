@@ -90,6 +90,7 @@
   .rowwrap .bar{margin-top:6px;} .row .tx .v{color:var(--ink);font-size:15px;}
   .grip{width:28px;height:44px;display:grid;place-items:center;color:var(--muted);touch-action:none;cursor:grab;flex:none;}
   .grip svg{width:18px;height:18px;}
+  div.tx{padding:16px 0;display:grid;gap:10px;} div.tx:first-child{padding-top:0;} div.tx+div.tx{border-top:1px solid var(--line);} .tx-top{display:flex;justify-content:space-between;gap:14px;} .tx-n{flex:1;min-width:0;} .tx-n b,.tx-n>span{display:block;overflow-wrap:anywhere;} .tx .in{margin:0;} .tx-n .in{margin-bottom:6px;}
   .day{font-size:13px;font-weight:600;color:var(--muted);padding:18px 0 4px;} .day:first-child{padding-top:0;}
   .empty{color:var(--muted);padding:14px 0;}
   details summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:44px;font-weight:600;margin:-8px 0;}
@@ -111,6 +112,7 @@
 
   label.f{display:block;font-size:13px;font-weight:500;color:var(--muted);}
   .in{display:block;width:100%;min-height:50px;margin-top:6px;border:1.5px solid transparent;border-radius:14px;background:var(--surface-2);padding:0 14px;font-size:16px;color:var(--ink);appearance:none;-webkit-appearance:none;}
+  select.in{padding-right:40px;text-overflow:ellipsis;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%)!important;background-size:6px 6px!important;background-position:calc(100% - 21px) 55%,calc(100% - 15px) 55%!important;background-repeat:no-repeat!important;}
   textarea.in{padding:12px 14px;min-height:110px;resize:vertical;} .in:focus{outline:0;border-color:var(--primary);}
   .in::placeholder{color:var(--muted);opacity:.8;}
   .two{display:grid;grid-template-columns:1fr 1fr;gap:12px;} .two>*{min-width:0;}
@@ -218,7 +220,7 @@
       state = normalize(data || {});
       loaded = true;
       if(!data) scheduleSave();
-      render();
+      render(); loadBank();
     }catch(e){
       // Nunca segue com dados vazios: isso poderia gravar por cima do histórico.
       console.error('Erro ao carregar dados', e);
@@ -231,6 +233,7 @@
   // Ao voltar pro app, busca o que mudou em outro aparelho antes que esta tela salve por cima.
   async function syncFromCloud(){
     if(!session || !loaded || dirty || $('sheet').open) return;
+    loadBank();
     try{
       const data = await fetchData();
       if(!data || dirty || $('sheet').open) return;
@@ -573,7 +576,7 @@
   function draw(first){
     clearInterval(msgTimer); Heart.stop();
     const m = $('main');
-    ({inicio:viewInicio, extrato:viewExtrato, contas:viewContas, mais:viewMais})[tab](m, first);
+    ({inicio:viewInicio, conferir:viewConferir, extrato:viewExtrato, contas:viewContas, mais:viewMais})[tab](m, first);
     m.querySelectorAll('[data-in],[data-out]').forEach(b=>b.onclick=()=>{
       const kind = b.dataset.in ? 'in':'out', id = b.dataset.in||b.dataset.out;
       entrySheet(kind, (kind==='in'?state.incomeEntries:state.expenseEntries).find(e=>e.id===id));
@@ -619,6 +622,7 @@
           <div><span class="muted small">Saídas em ${mes(ym)}</span><b class="num neg">${fmt(sai)}</b></div></div>
         ${guardado>0?`<p class="muted small" style="margin-top:14px">Guardado em metas e reserva: <b class="num">${fmt(guardado)}</b></p>`:''}
       </section>
+      ${bankCard()}
       ${nBills?`<section class="card"><div class="card-head"><h2>Contas de ${mes(ym)}</h2><button class="link" data-go="contas">Ver contas</button></div>
         ${pend.length?`<p class="big num">${fmt(falta)}</p><p class="muted small">ainda para pagar</p>`:`<p class="big">Tudo pago</p><p class="muted small num">${cap(mes(shiftMonth(ym,1)))} vai precisar de ${fmt(prox)}</p>`}
         <div class="bar" style="margin-top:14px"><i style="width:${nBills?pagas.length/nBills*100:0}%"></i></div>
@@ -628,12 +632,100 @@
         ${last.length?last.map(e=>entryRow(e,true)).join(''):'<p class="empty">Toque no + para registrar o primeiro.</p>'}</section>
     </div>`;
     if(first) countUp($('saldo'), t.livre);
-    $('saldoBtn').onclick = saldoSheet;
+    $('saldoBtn').onclick = saldoSheet; bindBank();
     let i = 0;
     const next = ()=>{ const el=$('mood'); if(!el) return; el.style.opacity=0; setTimeout(()=>{ el.textContent = mood.messages[++i%mood.messages.length]; el.style.opacity=1; },300); };
     msgTimer = setInterval(next, 6000);
     $('heart').onclick = ()=>{ next(); Heart.poke(); if(navigator.vibrate) try{navigator.vibrate(30);}catch(e){} };
     Heart.start($('heart'), mood);
+  }
+
+  /* ---------------- Bancos (Open Finance): so leitura; nada entra no saldo sem conferir ---------------- */
+  let bank = {accounts:[], tx:[], busy:false}, picks = {}, names = {}, notOwn = {};
+  const bankTotal = ()=>bank.accounts.reduce((s,a)=>s+Number(a.balance),0);
+  const txName = t=>{ if(/ESTAGIARIO/i.test(t.description)) return 'Salário do estágio'; const p = String(t.counterparty||t.description.split('|')[1]||'').replace(/^(EBW|IFD|PTY|MP|PAYGO|CEOPAG|DL)\s*\*\s*/i,'').trim(); return p ? (p===p.toUpperCase() ? p.toLowerCase().replace(/(^|\s)\S/g,c=>c.toUpperCase()) : p) : ''; };
+  const ruleKey = n=>n.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
+  async function loadBank(){
+    try{
+      const [a,t] = await Promise.all([
+        supabaseClient.from('bank_accounts').select('id,bank,subtype,balance,bank_updated_at').order('bank'),
+        supabaseClient.from('bank_transactions').select('id,bank,date,amount,direction,description,counterparty,own_transfer').eq('status','pending').order('date',{ascending:false}).limit(500)]);
+      if(a.error||t.error) return;
+      const used = new Set([...state.incomeEntries,...state.expenseEntries].map(e=>e.bankId).filter(Boolean));
+      const again = t.data.filter(x=>used.has(x.id)); // lancado antes, mas a marcacao no banco falhou
+      if(again.length) markTx(again.map(x=>x.id),'imported');
+      bank.accounts = a.data; bank.tx = t.data.filter(x=>!used.has(x.id)).map(x=>({...x,amount:Number(x.amount)}));
+      if(!$('sheet').open && (tab==='inicio'||tab==='conferir') && !(document.activeElement&&document.activeElement.matches('main input,main select'))) refresh();
+    }catch(e){}
+  }
+  async function markTx(ids,status){ if(!ids.length) return true; const {error} = await supabaseClient.from('bank_transactions').update({status}).in('id',ids); return !error; }
+  async function syncBank(){
+    if(bank.busy) return; bank.busy = true; refresh();
+    let ok = false;
+    try{ const {error} = await supabaseClient.functions.invoke('sincronizar-banco',{body:{}}); ok = !error; }catch(e){}
+    bank.busy = false; await loadBank(); refresh();
+    showToast(ok ? 'Bancos atualizados.' : 'Não consegui falar com os bancos agora. Tente mais tarde.');
+  }
+  const toReview = ()=>bank.tx.filter(t=>!t.own_transfer||notOwn[t.id]);
+  function bankCard(){
+    if(!bank.accounts.length) return '';
+    const by = {}; bank.accounts.forEach(a=>by[a.bank]=(by[a.bank]||0)+Number(a.balance));
+    const when = bank.accounts.map(a=>a.bank_updated_at).filter(Boolean).sort()[0], d = when&&new Date(when), n = toReview().length;
+    return `<section class="card"><div class="card-head"><h2>Nos bancos</h2><button class="link" id="sync" ${bank.busy?'disabled':''}>${bank.busy?'Buscando…':'Buscar agora'}</button></div>
+      <p class="big num">${fmt(bankTotal())}</p><p class="muted small num">${Object.entries(by).map(([b,v])=>esc(b)+' '+fmt(v)).join(' · ')}</p>
+      ${d?`<p class="muted small">Atualizado ${dia(localISO(d)).toLowerCase()} às ${d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</p>`:''}
+      ${n?`<button class="btn wide" data-go="conferir" style="margin-top:14px">Conferir ${n} ${n>1?'lançamentos':'lançamento'}</button>`:''}</section>`;
+  }
+  function bindBank(){ if($('sync')) $('sync').onclick = syncBank; }
+  function suggest(t){
+    const n = txName(t), rule = n && state.bankRules && state.bankRules[ruleKey(n)];
+    const exists = v=>v==='ignore'||v==='mensal'||v==='freela'||state.categories.some(c=>'c:'+c.id===v);
+    if(t.direction==='in') return /ESTAGIARIO|SALARIO|FOLHA/i.test(t.description) ? 'mensal' : rule&&exists(rule) ? rule : '';
+    const b = billsOf(monthKey(todayISO())).pend.find(b=>round2(b.amount)===t.amount && n && ruleKey(n).includes(ruleKey(b.name).split(' ')[0]));
+    if(b && monthKey(t.date)===monthKey(todayISO())) return 'b:'+b.id;
+    if(rule&&exists(rule)) return rule;
+    if(!n) return '';
+    const ic = iconFor(/food/i.test(n)?'ifood':n), c = ic!==I.tag && state.categories.find(c=>iconFor(c.name)===ic);
+    return c ? 'c:'+c.id : '';
+  }
+  const already = t=>{ const d = new Date(t.date+'T12:00:00'); return (t.direction==='in'?state.incomeEntries:state.expenseEntries).find(e=>!e.bankId && round2(e.amount)===t.amount && Math.abs(new Date(e.date+'T12:00:00')-d)<=864e5*1.5); };
+  const pick = t=>{ if(picks[t.id]==null) picks[t.id] = already(t) ? '' : suggest(t); return picks[t.id]; };
+  function viewConferir(m){
+    const list = toReview(), own = bank.tx.filter(t=>t.own_transfer&&!notOwn[t.id]), pend = billsOf(monthKey(todayISO())).pend;
+    const opt = (v,l,p)=>`<option value="${v}" ${v===p?'selected':''}>${esc(l)}</option>`;
+    const count = ()=>list.filter(t=>pick(t)).length;
+    m.innerHTML = `<div class="stack"><div class="top"><div style="display:flex;align-items:center;margin-left:-12px"><button class="round" data-go="inicio" aria-label="Voltar">${I.left}</button><h1>Para conferir</h1></div></div>
+      ${list.length?`<p class="muted small">Confira as sugestões e lance. O que ficar em “Escolher” continua aqui para depois.</p>`:''}
+      <section class="card">${list.map(t=>{ const n=txName(t), a=already(t), p=pick(t); return `<div class="tx"><div class="tx-top"><div class="tx-n">${n?`<b>${esc(n)}</b>`:`<input class="in" data-name="${t.id}" aria-label="O que foi este Pix" placeholder="${t.direction==='in'?'De quem foi?':'O que foi?'}" value="${esc(names[t.id]||'')}"/>`}<span class="muted small">${esc(t.bank)} · ${dia(t.date)}</span></div><b class="num ${t.direction==='in'?'pos':''}">${t.direction==='in'?'+ ':'− '}${fmt(t.amount)}</b></div>
+        ${a?`<p class="small" style="color:var(--warn)">Parece já lançado: ${esc((a.note||'').trim()||'mesmo valor')}, ${dia(a.date)}</p>`:''}
+        <select class="in" data-pick="${t.id}" aria-label="Destino de ${esc(n||fmt(t.amount))}">${opt('','Escolher',p)}${t.direction==='in'?opt('mensal','Salário',p)+opt('freela','Freela ou outra entrada',p):state.categories.filter(c=>c.id!=='ccontas').map(c=>opt('c:'+c.id,c.name,p)).join('')+(monthKey(t.date)===monthKey(todayISO())&&pend.length?`<optgroup label="Conta mensal">${pend.map(b=>opt('b:'+b.id,cap(b.name)+', '+fmt(b.amount),p)).join('')}</optgroup>`:'')}${opt('ignore','Ignorar, não é gasto nem receita',p)}</select></div>`; }).join('')||'<p class="empty">Tudo conferido. Os próximos aparecem aqui sozinhos.</p>'}</section>
+      ${list.length?`<button class="btn wide" id="launch"></button>`:''}
+      ${own.length?`<details class="card"><summary>Entre suas contas (${own.length})${I.down}</summary><p class="muted small" style="margin-bottom:4px">Não contam como gasto nem receita. Toque se alguma estiver errada.</p>${own.map(t=>`<button class="row" data-own="${t.id}"><span class="tx"><b>${esc(t.bank)}</b><span>${dia(t.date)}</span></span><span class="val num muted">${t.direction==='in'?'+ ':'− '}${fmt(t.amount)}</span></button>`).join('')}</details>`:''}</div>`;
+    const label = ()=>{ const b=$('launch'); if(!b) return; const n=count(); b.textContent = n ? `Lançar ${n} de ${list.length}` : 'Escolha pelo menos um'; b.disabled = !n; b.style.opacity = n?1:.5; };
+    label();
+    m.querySelectorAll('[data-pick]').forEach(s=>s.onchange=()=>{ picks[s.dataset.pick]=s.value; label(); });
+    m.querySelectorAll('[data-name]').forEach(i=>i.oninput=()=>{ names[i.dataset.name]=i.value; });
+    m.querySelectorAll('[data-own]').forEach(b=>b.onclick=()=>{ notOwn[b.dataset.own]=true; refresh(); });
+    if($('launch')) $('launch').onclick = async ()=>{
+      $('launch').disabled = true;
+      const done=[], ign=[]; state.bankRules = state.bankRules||{};
+      list.forEach(t=>{
+        const p = pick(t), n = txName(t), note = (names[t.id]||'').trim()||n; if(!p) return;
+        if(n && !p.startsWith('b:')) state.bankRules[ruleKey(n)] = p;
+        if(p==='ignore') return void ign.push(t.id);
+        if(p.startsWith('b:')){
+          const b = state.recurringBills.find(b=>b.id===p.slice(2)); if(!b||payOf(b,monthKey(todayISO()))) return;
+          markBillPaid(b); const e=state.expenseEntries[state.expenseEntries.length-1], r=state.billPayments[state.billPayments.length-1];
+          Object.assign(e,{amount:t.amount,date:t.date,bankId:t.id}); Object.assign(r,{amount:t.amount,paidDate:t.date});
+        } else if(t.direction==='in') state.incomeEntries.push({id:uid(),amount:t.amount,date:t.date,note,source:p,split:{meta:0,reserva:0,livre:t.amount},bankId:t.id});
+        else state.expenseEntries.push({id:uid(),amount:t.amount,date:t.date,note,category:p.slice(2),bankId:t.id});
+        done.push(t.id);
+      });
+      scheduleSave(); await saveNow();
+      if(dirty){ showToast('Lançado aqui, mas ainda sem salvar. Confira a internet.'); }
+      else { await markTx(done,'imported'); await markTx(ign,'ignored'); showToast(`${done.length} ${done.length===1?'lançado':'lançados'}${ign.length?`, ${ign.length} ${ign.length===1?'ignorado':'ignorados'}`:''}.`); }
+      const out = new Set([...done,...ign]); bank.tx = bank.tx.filter(t=>!out.has(t.id)); toReview().length ? refresh() : go('inicio');
+    };
   }
 
   /* ---------------- Coração 3D (só existe no Início; pausa fora dele) ---------------- */
@@ -871,10 +963,11 @@
   }
   function saldoSheet(){
     const t = computeTotals();
-    sheet('Ajustar saldo', `<p class="muted">Confira quanto você tem de verdade e corrija aqui. Os próximos lançamentos continuam somando e descontando normalmente.</p>${field('sv','Saldo real (R$)',round2(t.livre).toFixed(2).replace('.',','),'data-focus inputmode="text"')}`, ()=>{
+    sheet('Ajustar saldo', `<p class="muted">Confira quanto você tem de verdade e corrija aqui. Os próximos lançamentos continuam somando e descontando normalmente.</p>${field('sv','Saldo real (R$)',round2(t.livre).toFixed(2).replace('.',','),'data-focus inputmode="text"')}${bank.accounts.length?`<button type="button" class="chip" id="useBank" style="align-self:center">Usar o saldo dos bancos, ${fmt(bankTotal())}</button>`:''}`, ()=>{
       const v = parseMoney($('sv').value); if(isNaN(v)){ showToast('Digite um valor válido.'); return false; }
       state.livreAdjust = round2(v - t.livreAuto); showToast('Saldo ajustado.');
     });
+    if($('useBank')) $('useBank').onclick = ()=>{ $('sv').value = round2(bankTotal()).toFixed(2).replace('.',','); };
   }
   function billSheet(b){
     const rec = b && payOf(b, monthKey(todayISO()));
