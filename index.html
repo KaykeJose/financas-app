@@ -60,11 +60,13 @@
   .hero{display:flex;align-items:center;justify-content:space-between;gap:4px;}
   .hero-main{min-width:0;flex:1;}
   .saldo{display:block;font-size:clamp(25px,8.3vw,42px);font-weight:700;letter-spacing:-.035em;line-height:1.15;margin-top:2px;}
-  .heart{position:relative;width:clamp(84px,27vw,124px);aspect-ratio:1;flex:none;margin:-4px -8px -4px 0;display:grid;place-items:center;}
-  .heart canvas{position:absolute;inset:0;width:100%!important;height:100%!important;}
-  .heart svg{width:58%;animation:beat var(--beat,2s) ease-in-out infinite;}
-  .heart.on3d svg{display:none;}
-  @keyframes beat{0%,60%,100%{transform:scale(1);}15%{transform:scale(1.13);}30%{transform:scale(1.02);}42%{transform:scale(1.08);}}
+  .pet{width:clamp(92px,29vw,132px);flex:none;margin:-6px -8px -4px 0;} .pantera{width:100%;overflow:visible;}
+  .pantera .bicho{transform-origin:80px 156px;animation:respira 3.6s ease-in-out infinite;} .pantera.l3 .bicho{animation:ruge 1.1s ease-in-out infinite;}
+  .pantera .rabo{transform-origin:118px 146px;animation:rabo 3s ease-in-out infinite;} .pantera .aura{animation:aura 2.4s ease-in-out infinite;}
+  main.enter .bar-in{animation:desce .6s .25s cubic-bezier(.3,1.3,.5,1) backwards;} main.enter .cadeado{animation:tranca .45s .8s cubic-bezier(.3,1.6,.5,1) backwards;transform-origin:80px 144px;}
+  .pet.poke .pantera{animation:pulo .5s;}
+  @keyframes respira{50%{transform:scale(1.02,1.03);}} @keyframes ruge{0%,40%,100%{transform:none;}10%,26%{transform:translateX(-2.5px) scale(1.03);}18%,33%{transform:translateX(2.5px) scale(1.03);}}
+  @keyframes rabo{50%{transform:rotate(9deg);}} @keyframes aura{50%{opacity:.55;}} @keyframes desce{from{transform:translateY(-170px);opacity:0;}} @keyframes tranca{from{transform:scale(0);}} @keyframes pulo{35%{transform:translateY(-9px) scale(1.05);}}
   .mood{min-height:42px;transition:opacity .3s;margin-top:4px;}
   .flow{display:grid;grid-template-columns:1fr 1fr;margin-top:18px;padding-top:16px;border-top:1px solid var(--line);}
   .flow>div+div{border-left:1px solid var(--line);padding-left:18px;}
@@ -388,15 +390,11 @@
     }
   };
 
+  // O que sobra do saldo depois de pagar as contas do mes que ainda estao em aberto
+  function sobraDoMes(){ return round2(computeTotals().livre - sum(billsOf(monthKey(todayISO())).pend)); }
   function computeMood(){
-    const t = computeTotals();
-    const livreIn = state.incomeEntries.reduce((s,e)=>s+(e.split.livre||0),0);
-    if(t.livre < 0) return 'critica';
-    if(livreIn <= 0) return 'boa';
-    const ratio = t.livre/livreIn;
-    if(ratio < 0.2) return 'atencao';
-    if(ratio < 0.5) return 'boa';
-    return 'excelente';
+    const s = sobraDoMes();
+    return s<50 ? 'critica' : s<200 ? 'atencao' : s<=500 ? 'boa' : 'excelente';
   }
 
   function prevMonthKey(ym){
@@ -576,7 +574,7 @@
   }
   function refresh(){ if(loaded && $('main')){ $('main').classList.remove('enter'); draw(false); } }
   function draw(first){
-    clearInterval(msgTimer); Heart.stop();
+    clearInterval(msgTimer);
     const m = $('main');
     ({inicio:viewInicio, conferir:viewConferir, extrato:viewExtrato, contas:viewContas, mais:viewMais})[tab](m, first);
     m.querySelectorAll('[data-in],[data-out]').forEach(b=>b.onclick=()=>{
@@ -619,14 +617,14 @@
         <div class="hero"><div class="hero-main">
           <button id="saldoBtn" aria-label="Ajustar saldo atual"><span class="muted small">Saldo atual</span><span class="saldo num ${t.livre<0?'neg':''}" id="saldo">${fmt(t.livre)}</span></button>
           <p class="mood muted small" id="mood">${mood.messages[0]}</p></div>
-          <button class="heart" id="heart" style="--beat:${mood.duration}s" aria-label="Situação: ${mood.label}"><svg viewBox="0 0 32 29"><path fill="${mood.color}" d="M16 29S0 18.500 0 8.800C0 3 4.400 0 8.600 0c3 0 5.800 1.700 7.400 4.300C17.600 1.700 20.400 0 23.400 0 27.600 0 32 3 32 8.800 32 18.500 16 29 16 29z"/></svg></button></div>
+          <button class="pet" id="pet" aria-label="Situação: ${mood.label}">${panteraSVG(computeMood())}</button></div>
         <div class="flow"><div><span class="muted small">Entradas em ${mes(ym)}</span><b class="num pos">${fmt(ent)}</b>${sal&&ent>sal?`<span class="muted small num">Freelas ${fmt(ent-sal)}</span>`:''}</div>
           <div><span class="muted small">Saídas em ${mes(ym)}</span><b class="num neg">${fmt(sai)}</b></div></div>
         ${guardado>0?`<p class="muted small" style="margin-top:14px">Guardado em metas e reserva: <b class="num">${fmt(guardado)}</b></p>`:''}
         ${bankFoot()}
       </section>
       ${nBills?`<section class="card"><div class="card-head"><h2>Contas de ${mes(ym)}</h2><button class="link" data-go="contas">Ver contas</button></div>
-        ${pend.length?`<p class="big num">${fmt(falta)}</p><p class="muted small">ainda para pagar</p>`:`<p class="big">Tudo pago</p><p class="muted small num">${cap(mes(shiftMonth(ym,1)))} vai precisar de ${fmt(prox)}</p>`}
+        ${pend.length?`<p class="big num">${fmt(falta)}</p><p class="muted small num">ainda para pagar. Depois ${sobraDoMes()<0?'faltam '+fmt(-sobraDoMes()):'sobram '+fmt(sobraDoMes())}</p>`:`<p class="big">Tudo pago</p><p class="muted small num">${cap(mes(shiftMonth(ym,1)))} vai precisar de ${fmt(prox)}</p>`}
         <div class="bar" style="margin-top:14px"><i style="width:${nBills?pagas.length/nBills*100:0}%"></i></div>
         ${pend.length?`<p class="muted small" style="margin-top:8px">${pagas.length} de ${nBills} pagas</p>`:''}</section>`:''}
       ${tip&&tip.weight>=2?`<div class="tip">${I.bolt}<p>${esc(cap(tip.text))}</p></div>`:''}
@@ -638,8 +636,7 @@
     let i = 0;
     const next = ()=>{ const el=$('mood'); if(!el) return; el.style.opacity=0; setTimeout(()=>{ el.textContent = mood.messages[++i%mood.messages.length]; el.style.opacity=1; },300); };
     msgTimer = setInterval(next, 6000);
-    $('heart').onclick = ()=>{ next(); Heart.poke(); if(navigator.vibrate) try{navigator.vibrate(30);}catch(e){} };
-    Heart.start($('heart'), mood);
+    $('pet').onclick = ()=>{ next(); const el=$('pet'); el.classList.remove('poke'); void el.offsetWidth; el.classList.add('poke'); if(navigator.vibrate) try{navigator.vibrate(30);}catch(e){} };
   }
 
   /* ---------------- Bancos (Open Finance): so leitura; nada entra no saldo sem conferir ---------------- */
@@ -732,54 +729,43 @@
     };
   }
 
-  /* ---------------- Coração 3D (só existe no Início; pausa fora dele) ---------------- */
-  const Heart = (()=>{
-    let R, scene, cam, mesh, host, raf=0, mood, extra=0, want=false, loading=false, failed=false, last=0, phase=0;
-    const still = ()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
-    function build(){
-      const T = window.THREE;
-      R = new T.WebGLRenderer({alpha:true, antialias:true, powerPreference:'low-power'});
-      R.setPixelRatio(Math.min(2, devicePixelRatio||1)); R.setSize(132,132,false); R.outputEncoding = T.sRGBEncoding;
-      R.domElement.addEventListener('webglcontextlost', ()=>{ failed=true; stop(); if(host) host.classList.remove('on3d'); });
-      scene = new T.Scene(); cam = new T.PerspectiveCamera(32,1,.1,50); cam.position.z = 5.9;
-      const s = new T.Shape(); // coração simétrico, ponta em y=-1.25
-      s.moveTo(0,.62); s.bezierCurveTo(.12,1.12,.62,1.22,.92,1.08); s.bezierCurveTo(1.42,.84,1.4,.12,1.02,-.32); s.bezierCurveTo(.7,-.7,.24,-.96,0,-1.25);
-      s.bezierCurveTo(-.24,-.96,-.7,-.7,-1.02,-.32); s.bezierCurveTo(-1.4,.12,-1.42,.84,-.92,1.08); s.bezierCurveTo(-.62,1.22,-.12,1.12,0,.62);
-      const g = new T.ExtrudeGeometry(s,{depth:.28,bevelEnabled:true,bevelThickness:.38,bevelSize:.2,bevelOffset:-.12,bevelSegments:14,curveSegments:28}); g.center();
-      mesh = new T.Mesh(g, new T.MeshPhysicalMaterial({roughness:.42,metalness:0,clearcoat:.35,clearcoatRoughness:.4})); scene.add(mesh);
-      scene.add(new T.HemisphereLight(0xffffff,0x223a30,.75));
-      const a = new T.DirectionalLight(0xffffff,1.05); a.position.set(-2,3,4); scene.add(a);
-      const b = new T.DirectionalLight(0xffffff,.22); b.position.set(3,-2,2); scene.add(b);
-    }
-    function pulse(p){ const f=(c,w)=>Math.exp(-Math.pow((p-c)/w,2)); return f(.14,.06)+.55*f(.36,.07); }
-    function frame(t){
-      raf = 0; if(!want || document.hidden || !host || !host.isConnected) return;
-      const dt = Math.min(.05,(t-last)/1000||0); last = t; phase = (phase+dt/mood.duration)%1; extra *= Math.pow(.04,dt);
-      const k = 1+.12*pulse(phase)+.16*extra; mesh.scale.set(k,k,k);
-      mesh.rotation.y = Math.sin(t/1400)*.42+extra*2; mesh.rotation.x = Math.sin(t/1900)*.08;
-      mesh.position.x = mood.vibrate ? Math.sin(t/26)*.025*pulse(phase) : 0;
-      R.render(scene,cam); raf = requestAnimationFrame(frame);
-    }
-    function show(){
-      if(!want || !host || !host.isConnected) return;
-      try{
-        if(!R) build();
-        mesh.material.color.set(mood.color).convertSRGBToLinear(); host.appendChild(R.domElement); host.classList.add('on3d');
-        mesh.rotation.set(0,-.25,0); mesh.scale.set(1,1,1); R.render(scene,cam);
-        if(!still()){ cancelAnimationFrame(raf); last=performance.now(); raf=requestAnimationFrame(frame); }
-      }catch(e){ failed = true; host.classList.remove('on3d'); }
-    }
-    function start(el, m){
-      host = el; mood = m; want = true; if(failed) return;
-      if(window.THREE) return show();
-      if(loading) return; loading = true;
-      const s = document.createElement('script'); s.src = 'three.min.js'; s.async = true;
-      s.onload = ()=>{ loading=false; show(); }; s.onerror = ()=>{ loading=false; }; document.head.appendChild(s);
-    }
-    function stop(){ want = false; cancelAnimationFrame(raf); raf = 0; }
-    document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && want && R && !raf && !still()){ last=performance.now(); raf=requestAnimationFrame(frame); } });
-    return {start, stop, poke:()=>{ extra=1; }};
-  })();
+  /* ---------------- Pantera: quanto menos sobra, mais a grade fecha ---------------- */
+  // Pantera original do app. mood: excelente | boa | atencao | critica
+  function panteraSVG(mood){
+    const L={excelente:0,boa:1,atencao:2,critica:3}[mood];
+    const glow=['#34D399','#5B9DF0','#F0A33C','#F2553D'][L];
+    const f='#39426B',f2='#2A3154',f3='#525D90',ink='#171B30';
+    const eye=(x,s)=>{
+      if(L===0) return `<path d="M${x-10} 72q10 8 20 0" fill="none" stroke="${glow}" stroke-width="4" stroke-linecap="round"/>`;
+      const inner=x+s*11, outer=x-s*12, lid=[0,65,64,61][L], drop=[0,1,5,9][L];
+      return `<path d="M${outer} 69Q${x-s*3} ${lid-3} ${inner} ${lid+drop+7}Q${x} 82 ${outer} 69z" fill="${glow}"/><ellipse cx="${x+s}" cy="72" rx="${[0,3.4,2.6,1.8][L]}" ry="5.6" fill="${ink}"/><path d="M${outer-s*2} ${66-drop*.6}L${inner+s*2} ${lid+drop+3}" stroke="${ink}" stroke-width="${3+L*.6}" stroke-linecap="round"/>`; };
+    const mouth=L===3?`<path d="M64 102Q80 94 96 102Q97 121 80 123Q63 121 64 102z" fill="#5A1420"/><path d="M71 117q9-6 18 0q-3 5-9 5t-9-5z" fill="#E8697A"/><path d="M67 101l4.500 11 4.500-13zM93 101l-4.500 11-4.500-13z" fill="#fff"/>`
+      :`<path d="M80 97v5M80 102q-${L===2?6:9} ${L===2?1:7}-15 ${L===2?5:0}M80 102q${L===2?6:9} ${L===2?1:7} 15 ${L===2?5:0}" fill="none" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>${L===2?'<path d="M70 104l2.500 6 3-7zM90 104l-2.500 6-3-7z" fill="#fff"/>':''}`;
+    // grade: 0, 2 pontas, 4 barras, 6 barras com travessas e cadeado
+    const xs=[[],[14,146],[14,36,124,146],[14,36,80,124,146]][L];
+    const bar=x=>`<g class="bar-in"><rect x="${x-3.5}" y="8" width="7" height="146" rx="3.500" fill="#8FA0B5"/><rect x="${x-2}" y="10" width="2" height="142" rx="1" fill="#E3EAF2"/></g>`;
+    const rail=y=>`<rect x="6" y="${y}" width="148" height="9" rx="4.500" fill="#6E7F95"/><rect x="9" y="${y+1.500}" width="142" height="2" rx="1" fill="#C8D3DF"/>`;
+    const paw=x=>`<g><path d="M${x-14} 133q0-13 14-13t14 13q0 11-14 11t-14-11z" fill="${f}" stroke="${ink}" stroke-width="2"/><path d="M${x-6} 122v8M${x+6} 122v8" stroke="${ink}" stroke-width="2" stroke-linecap="round"/><path d="M${x-10} 141l1.500 7 3-6zM${x-2} 143l2 7 2-7zM${x+6} 142l3 6 1.500-7z" fill="#fff"/></g>`;
+    return `<svg viewBox="0 0 160 160" class="pantera l${L}" aria-hidden="true">
+    <defs><radialGradient id="pg${L}"><stop offset="0" stop-color="${glow}" stop-opacity="${[.28,.3,.42,.62][L]}"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient></defs>
+    <circle class="aura" cx="80" cy="82" r="80" fill="url(#pg${L})"/>
+    <g class="bicho">
+     ${L<2?`<path class="rabo" d="M118 146q30-4 24-30q-3-13 5-18" fill="none" stroke="${f2}" stroke-width="10" stroke-linecap="round"/>`:''}
+     <path d="M28 156Q28 116 56 104H104Q132 116 132 156z" fill="${f2}"/><path d="M62 156Q60 128 80 118Q100 128 98 156z" fill="${f}"/>
+     <path d="M34 60L${L===3?25:32} ${L===3?31:18}Q48 16 63 32z" fill="${f}"/><path d="M126 60L${L===3?135:128} ${L===3?31:18}Q112 16 97 32z" fill="${f}"/>
+     <path d="M40 48L${L===3?34:38} ${L===3?36:26}Q48 27 55 36zM120 48L${L===3?126:122} ${L===3?36:26}Q112 27 105 36z" fill="${ink}"/>
+     <path d="M80 27Q113 27 126 53Q134 74 124 92Q113 117 80 122Q47 117 36 92Q26 74 34 53Q47 27 80 27z" fill="${f}"/>
+     <path d="M80 30q-7 13-4 29q4 5 8 0q3-16-4-29zM60 35q-4 8-1 15M100 35q4 8 1 15" fill="${f3}" stroke="${f3}" stroke-width="2.500" stroke-linecap="round" opacity=".55"/>
+     <path d="M80 82Q104 83 106 100Q102 118 80 119Q58 118 54 100Q56 83 80 82z" fill="${f3}"/>
+     ${eye(56,1)}${eye(104,-1)}
+     ${mouth}<path d="M69 86Q80 81 91 86Q89 95 80 97Q71 95 69 86z" fill="${ink}"/><path d="M74 87q4-2 8-1" stroke="#8C96C4" stroke-width="2" stroke-linecap="round" fill="none"/>
+     <path d="M50 97L31 94M50 103L33 107M110 97L129 94M110 103L127 107" stroke="#AEB8DF" stroke-width="1.600" stroke-linecap="round"/>
+     ${L>1?`<path d="M42 58l7 8M118 58l-7 8" stroke="${glow}" stroke-width="2.500" stroke-linecap="round"/>`:''}
+    </g>
+    ${xs.map(bar).join('')}${L===3?rail(12)+rail(144):L===2?rail(144):''}
+    ${L===3?paw(36)+paw(124)+`<g class="cadeado"><path d="M71 134v-6a9 9 0 0 1 18 0v6" fill="none" stroke="#D9E1EA" stroke-width="5"/><rect x="64" y="132" width="32" height="25" rx="6" fill="${glow}"/><circle cx="80" cy="142" r="3.600" fill="#fff"/><path d="M80 143v7" stroke="#fff" stroke-width="3.400" stroke-linecap="round"/></g>`:''}
+    </svg>`;
+  }
 
   /* ---------------- Extrato ---------------- */
   function viewExtrato(m){

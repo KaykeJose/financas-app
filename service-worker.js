@@ -1,5 +1,5 @@
-const CACHE_NAME = 'financas-cache-v3';
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './three.min.js', './sortable.min.js'];
+const CACHE_NAME = 'financas-cache-v4';
+const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './sortable.min.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
